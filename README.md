@@ -1,5 +1,8 @@
 # Microsoft Surface 2 (Tegra 4) — Ubuntu 22.04 Internal eMMC & Smart Display Runbook
 
+> [!NOTE]
+> **`v2-layered` Branch:** Integrates Surface 2 with the shared Layer 2 **[`dxmxzj/revival-signal-box`](https://github.com/dxmxzj/revival-signal-box)** control plane (`tegra-drm` backend) alongside `hp-stream-7-revival` and `computestick-revival`, while grandfathering `main` untouched. See **[`docs/LAYER2_INTEGRATION.md`](docs/LAYER2_INTEGRATION.md)**.
+
 > [!IMPORTANT]
 > This document captures every hardware quirk, Device Tree (DTB) fix, `systemd` service fix, and boot configuration required to convert a stock **Microsoft Surface 2 (Model 1572, NVIDIA Tegra 4 T114, 32-bit ARMv7, 2 GB RAM, 32 GB eMMC)** from Windows RT 8.1 into a standalone **Ubuntu 22.04 LTS Smart Display Appliance** booting directly from internal eMMC (`/dev/mmcblk0`) with zero external USB or MicroSD media.
 
