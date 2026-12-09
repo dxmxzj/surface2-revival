@@ -1,42 +1,77 @@
 #!/bin/bash
-# Easy CLI shortcut to start, stop, or check the Surface 2 Smart Display Dashboard
-ACTION="${1:-start}"
+# CLI controller for Surface 2 Smart Display Dashboard & Framebuffer Touch Keyboard
+set -euo pipefail
+
+if [ -f /etc/revival/device.env ]; then
+    # shellcheck disable=SC1091
+    source /etc/revival/device.env
+fi
+
+PORT="${REVIVAL_HTTP_PORT:-8080}"
+INVOKED_AS="$(basename "$0")"
+if [ "$INVOKED_AS" = "stop-dashboard" ] && [ $# -eq 0 ]; then
+    ACTION="stop"
+else
+    ACTION="${1:-start}"
+fi
+
+restore_full_tty1_rows() {
+    python3 -c '
+import os, fcntl, struct
+try:
+    fd = os.open("/dev/tty1", os.O_RDWR)
+    fcntl.ioctl(fd, 0x5414, struct.pack("HHHH", 67, 240, 1920, 1072))
+    os.close(fd)
+except Exception:
+    pass
+' 2>/dev/null || true
+}
 
 case "$ACTION" in
     start|on|up)
         echo "Starting Surface 2 Smart Display Dashboard..."
         systemctl stop surface-touch-kbd.service 2>/dev/null || true
+        echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
         systemctl start surface-dashboard.service
         ;;
     stop|off|down|terminal|tty)
         echo "Stopping Surface 2 Smart Display Dashboard and returning to tty1 (with On-Screen Touch Keyboard)..."
-        systemctl stop surface-dashboard.service
-        killall cage mpv 2>/dev/null || true
+        systemctl stop surface-dashboard.service 2>/dev/null || true
+        dd if=/dev/zero of=/dev/fb0 bs=7680 count=616 conv=notrunc 2>/dev/null || true
+        echo 1 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
+        printf '\033[?25h' > /dev/tty1 2>/dev/null || true
         chvt 1 2>/dev/null || true
         systemctl start surface-touch-kbd.service 2>/dev/null || true
         ;;
     restart|reload)
         echo "Restarting Surface 2 Smart Display Dashboard..."
         systemctl stop surface-touch-kbd.service 2>/dev/null || true
+        echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
         systemctl restart surface-dashboard.service
         ;;
     kbd-on|keyboard)
+        echo "Starting On-Screen Framebuffer Touch Keyboard on tty1..."
         systemctl start surface-touch-kbd.service
         ;;
     kbd-off|nokbd)
-        systemctl stop surface-touch-kbd.service
+        echo "Hiding On-Screen Framebuffer Touch Keyboard (restoring full-screen tty1)..."
+        systemctl stop surface-touch-kbd.service 2>/dev/null || true
+        dd if=/dev/zero of=/dev/fb0 bs=7680 seek=616 count=464 conv=notrunc 2>/dev/null || true
+        restore_full_tty1_rows
         ;;
     status)
-        systemctl status surface-dashboard.service --no-pager
+        systemctl status surface-dashboard.service --no-pager || true
         echo ""
-        curl -s http://127.0.0.1:8080/status 2>/dev/null && echo ""
+        curl -s "http://127.0.0.1:${PORT}/status" 2>/dev/null && echo "" || true
         ;;
     *)
-        echo "Usage: dashboard [start|stop|restart|kbd-on|kbd-off|status]"
-        echo "  dashboard         -> Start the 1080p Smart Display Dashboard"
+        echo "Usage: dashboard {start|stop|restart|status|kbd-on|kbd-off}"
+        echo "  dashboard start   -> Start the 1080p Smart Display Dashboard (default)"
         echo "  dashboard stop    -> Drop out of Dashboard to tty1 + On-Screen Touch Keyboard"
-        echo "  dashboard kbd-off -> Hide the tty1 On-Screen Touch Keyboard"
-        echo "  dashboard kbd-on  -> Show the tty1 On-Screen Touch Keyboard"
-        echo "  dashboard status  -> Show current service and stream status"
+        echo "  dashboard restart -> Restart the Smart Display Dashboard service"
+        echo "  dashboard status  -> Show systemd unit state and Layer 2 JSON telemetry"
+        echo "  dashboard kbd-on  -> Show the tty1 On-Screen Framebuffer Touch Keyboard"
+        echo "  dashboard kbd-off -> Hide the tty1 On-Screen Framebuffer Touch Keyboard"
+        exit 1
         ;;
 esac

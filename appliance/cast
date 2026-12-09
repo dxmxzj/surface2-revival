@@ -1,31 +1,107 @@
 #!/bin/bash
-# Easy CLI shortcut to cast RTSP/HTTP video streams to the Surface 2 Smart Display
+# Layer 2 CLI controller for Microsoft Surface 2 Smart Display (Revival Signal Box)
+set -euo pipefail
+
+if [ -f /etc/revival/device.env ]; then
+    # shellcheck disable=SC1091
+    source /etc/revival/device.env
+fi
+
+PORT="${REVIVAL_HTTP_PORT:-8080}"
+HOST="${REVIVAL_HOST:-127.0.0.1}"
+BASE="http://${HOST}:${PORT}"
 CMD="${1:-status}"
-URL="$2"
+ARG1="${2:-}"
+ARG2="${3:-60}"
+
+ensure_dashboard_running() {
+    if [ "$HOST" = "127.0.0.1" ] || [ "$HOST" = "localhost" ]; then
+        if command -v systemctl >/dev/null 2>&1; then
+            if ! systemctl is-active --quiet surface-dashboard.service; then
+                systemctl stop surface-touch-kbd.service 2>/dev/null || true
+                systemctl start surface-dashboard.service
+                for _ in 1 2 3 4 5 6; do
+                    curl -fsS "${BASE}/status" >/dev/null 2>&1 && break
+                    sleep 0.5
+                done
+            fi
+        fi
+    fi
+}
 
 case "$CMD" in
     play)
-        if [ -z "$URL" ]; then
+        if [ -z "$ARG1" ]; then
             echo "Usage: cast play <rtsp-or-http-stream-url>"
             exit 1
         fi
-        systemctl is-active --quiet surface-dashboard.service || systemctl start surface-dashboard.service
-        curl -sG --data-urlencode "url=$URL" "http://127.0.0.1:8080/play"
+        ensure_dashboard_running
+        curl -sG "${BASE}/play" --data-urlencode "url=${ARG1}"
         echo ""
         ;;
     stop|dashboard)
-        curl -s "http://127.0.0.1:8080/stop"
-        echo ""
-        ;;
-    terminal|tty)
-        curl -s "http://127.0.0.1:8080/terminal"
+        ensure_dashboard_running
+        curl -s "${BASE}/stop"
         echo ""
         ;;
     status)
-        curl -s "http://127.0.0.1:8080/status"
+        curl -s "${BASE}/status"
         echo ""
         ;;
+    remote)
+        if [ -z "$ARG1" ]; then
+            echo "Usage: cast remote <png-or-rtsp-url> [refresh_seconds]"
+            exit 1
+        fi
+        ensure_dashboard_running
+        curl -sG "${BASE}/dashboard-config" \
+            --data-urlencode "remote_url=${ARG1}" \
+            --data-urlencode "refresh=${ARG2}"
+        echo ""
+        ;;
+    remote-clear|local)
+        ensure_dashboard_running
+        curl -s "${BASE}/dashboard-config?clear=1"
+        echo ""
+        ;;
+    dim|sleep)
+        curl -s "${BASE}/brightness?action=dim"
+        echo ""
+        ;;
+    wake)
+        curl -s "${BASE}/brightness?action=wake"
+        echo ""
+        ;;
+    brightness)
+        if [ -z "$ARG1" ]; then
+            echo "Usage: cast brightness <0-100>"
+            exit 1
+        fi
+        curl -sG "${BASE}/brightness" --data-urlencode "level=${ARG1}"
+        echo ""
+        ;;
+    terminal|tty)
+        curl -s "${BASE}/terminal"
+        echo ""
+        ;;
+    screenshot)
+        OUT="${ARG1:-/tmp/surface2-screenshot.png}"
+        curl -fsS "${BASE}/screenshot" -o "$OUT"
+        echo "Saved screenshot to ${OUT}"
+        ;;
     *)
-        echo "Usage: cast {play <url>|stop|terminal|status}"
+        echo "Surface 2 Revival Signal Box CLI"
+        echo "Usage:"
+        echo "  cast play <url>                - Cast RTSP/HLS/HTTP video stream (dual DSI + HDMI YU12)"
+        echo "  cast stop                      - Stop stream and return to idle/remote dashboard"
+        echo "  cast status                    - Show JSON telemetry, battery, backlight & stream state"
+        echo "  cast remote <url> [sec]        - Set server-rendered DAKboard/HA/Grafana PNG or RTSP idle URL"
+        echo "  cast remote-clear              - Revert to built-in 1080p local clock dashboard"
+        echo "  cast dim                       - Dim/sleep the Surface 2 internal 1080p LCD backlight"
+        echo "  cast wake                      - Wake the Surface 2 internal 1080p LCD backlight"
+        echo "  cast brightness <0-100>        - Set panel backlight brightness percentage (0..100)"
+        echo "  cast terminal                  - Drop to interactive tty1 + On-Screen Touch Keyboard"
+        echo "  cast screenshot [out.png]      - Save live PNG frame from /dev/fb0"
+        exit 1
         ;;
 esac
